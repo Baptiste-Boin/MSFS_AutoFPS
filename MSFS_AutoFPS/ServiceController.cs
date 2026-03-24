@@ -160,6 +160,9 @@ namespace MSFS_AutoFPS
                 }
                 Model.FPSSettleInitial = true;
                 Model.DefaultSettingsRead = true;
+                Model.SessionScore = -1;
+                Model.SessionScoredTicks = 0;
+                Model.SessionGoodTicks = 0;
                 Model.ResetCloudsTLOD(true, true);
                 while (!Model.CancellationRequested && IPCManager.IsSimRunning() && IPCManager.IsCamReady())
                 {
@@ -174,6 +177,7 @@ namespace MSFS_AutoFPS
                     
                     Thread.Sleep(Interval);
                 }
+                lodController.StopSession();
                 Logger.Log(LogLevel.Information, "ServiceController:ServiceLoop", "ServiceLoop ended");
 
                 if (true && IPCManager.IsSimRunning())

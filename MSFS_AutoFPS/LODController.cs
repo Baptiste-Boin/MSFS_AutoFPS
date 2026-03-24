@@ -75,6 +75,26 @@ namespace MSFS_AutoFPS
 
         GpuzWrapper gpuz = new GpuzWrapper();
         int gpuzGPULoadSensorIndex = -1;
+        int gpuzVramUsedSensorIndex = -1;
+        int gpuzVramTotalDataIndex = -1;
+
+        // Cooldown tracking
+        private long lastTLODChangeTick = -999;
+        private long lastOLODChangeTick = -999;
+
+        // Screenshot mode
+        private int screenshotRestoreCountdown = 0;
+        private float screenshotSavedTLOD = 0;
+        private float screenshotSavedOLOD = 0;
+
+        // Session logger & score
+        private SessionLogger _sessionLogger = null;
+        private int _sessionLogTickCounter = 0;
+        private const int SessionLogInterval = 10;
+
+        // OBS check throttling
+        private int _obsCheckTick = 0;
+        private const int OBSCheckInterval = 5;
 
         public LODController(ServiceModel model)
         {
@@ -133,8 +153,37 @@ namespace MSFS_AutoFPS
                 gpuUsage[gpuIndex++] = (float)gpuz.SensorValue(gpuzGPULoadSensorIndex);
                 if (gpuIndex >= gpuUsage.Length) gpuIndex = 0;
                 Model.gpuUsage = gpuUsage.Average();
+
+                // Read VRAM usage
+                if (gpuzVramUsedSensorIndex >= 0)
+                {
+                    Model.vramUsedMB = (float)gpuz.SensorValue(gpuzVramUsedSensorIndex);
+                    bool wasAlert = Model.VramAlertActive;
+                    if (Model.vramTotalMB > 0 && Model.VramAlertPct > 0)
+                        Model.VramAlertActive = (Model.vramUsedMB / Model.vramTotalMB * 100f) >= Model.VramAlertPct;
+                    if (Model.VramAlertActive && !wasAlert)
+                        Logger.Log(LogLevel.Warning, "LODController:UpdateVariables",
+                            $"VRAM alert: {Model.vramUsedMB:F0}/{Model.vramTotalMB:F0} MB ({Model.vramUsedMB / Model.vramTotalMB * 100f:F0}% >= {Model.VramAlertPct}%)");
+                }
             }
-            else Model.gpuUsage = -1;
+            else { Model.gpuUsage = -1; Model.vramUsedMB = -1; }
+
+            // Check OBS / streaming mode (throttled to every OBSCheckInterval ticks)
+            if (Model.StreamingMode && ++_obsCheckTick >= OBSCheckInterval)
+            {
+                _obsCheckTick = 0;
+                bool obsRunning = Process.GetProcessesByName("obs64").Length > 0
+                               || Process.GetProcessesByName("obs32").Length > 0
+                               || Process.GetProcessesByName("obs").Length > 0;
+                if (obsRunning != Model.StreamingModeActive)
+                {
+                    Model.StreamingModeActive = obsRunning;
+                    Logger.Log(LogLevel.Information, "LODController:UpdateVariables",
+                        obsRunning ? "OBS detected – Streaming Mode activated" : "OBS not detected – Streaming Mode deactivated");
+                }
+            }
+            else if (!Model.StreamingMode)
+                Model.StreamingModeActive = false;
 
             if (Model.groundSpeed > 1 && Model.altAboveGnd == altAboveGndLast && Model.groundSpeed == groundSpeedLast) Model.SimPaused = true;
             else Model.SimPaused = false;
@@ -164,6 +213,48 @@ namespace MSFS_AutoFPS
         public void RunTick()
         {
             UpdateVariables();
+
+            // Session logger lifecycle
+            if (Model.SessionLogEnabled && _sessionLogger == null)
+            {
+                _sessionLogger = new SessionLogger();
+                Logger.Log(LogLevel.Information, "LODController:RunTick", $"Session logging started: {_sessionLogger.FilePath}");
+            }
+            else if (!Model.SessionLogEnabled && _sessionLogger != null)
+            {
+                _sessionLogger.Dispose();
+                _sessionLogger = null;
+            }
+
+            // Screenshot mode: activate on request
+            if (Model.ScreenshotModeRequested && screenshotRestoreCountdown == 0 && !Model.AppPaused && Model.MemoryAccess != null)
+            {
+                ActivateScreenshotMode();
+                Model.ScreenshotModeRequested = false;
+            }
+
+            // Screenshot mode: countdown and restore
+            if (screenshotRestoreCountdown > 0)
+            {
+                if (!Model.SimPaused && --screenshotRestoreCountdown == 0)
+                {
+                    if (Math.Abs(screenshotSavedTLOD - Model.tlod) >= 1)
+                        Model.MemoryAccess.SetTLOD(Model.tlod = screenshotSavedTLOD);
+                    if (Math.Abs(screenshotSavedOLOD - Model.olod) >= 1)
+                        Model.MemoryAccess.SetOLOD(Model.olod = screenshotSavedOLOD);
+                    Model.ScreenshotModeActive = false;
+                    Logger.Log(LogLevel.Information, "LODController:RunTick",
+                        $"Screenshot mode ended – LODs restored TLOD={screenshotSavedTLOD:F0} OLOD={screenshotSavedOLOD:F0}");
+                }
+                UpdateSessionScore();
+                LogSessionTick();
+                TotalTicks++;
+                altAboveGndLast = Model.altAboveGnd;
+                groundSpeedLast = Model.groundSpeed;
+                NightTimeLast = Model.NightTime;
+                return;
+            }
+
             float deltaFPS = GetAverageFPS() - Model.TargetFPS;
             deltaFPSTrendShort[deltaFPSTrendShortIndex] = (float)deltaFPS;
             if (++deltaFPSTrendShortIndex >= deltaFPSTrendShort.Length) deltaFPSTrendShortIndex = 0;
@@ -409,12 +500,18 @@ namespace MSFS_AutoFPS
                     if (Model.altAboveGnd <= AltTLODBase) newTLOD = Model.activeMinTLOD;
                     else newTLOD = Math.Min(Model.activeMinTLOD + (Model.activeMaxTLOD - Model.activeMinTLOD) * (Model.altAboveGnd - AltTLODBase) / TLODMinAltBand, Model.tlod + newTLOD);
                 }
+                // Streaming Mode: boost TLOD towards max for better video quality
+                if (Model.StreamingModeActive && Model.StreamingModeTLODPct > 0)
+                    newTLOD = Math.Min(Model.activeMaxTLOD, newTLOD * (1.0f + Model.StreamingModeTLODPct / 100.0f));
+
                 newTLOD = (float)Math.Round(Math.Min(Model.activeMaxTLOD, Math.Max(Model.activeMinTLOD, newTLOD)));
 
-                if (Math.Abs(Model.tlod - newTLOD) >= 1)
+                bool tlodCooldownOK = Model.LodChangeCooldownSecs == 0 || (TotalTicks - lastTLODChangeTick >= (long)Model.LodChangeCooldownSecs);
+                if (Math.Abs(Model.tlod - newTLOD) >= 1 && tlodCooldownOK)
                 {
                     Model.MemoryAccess.SetTLOD(Model.tlod = newTLOD);
                     Model.tlod_step = true;
+                    lastTLODChangeTick = TotalTicks;
                 }
                 else Model.tlod_step = false;
 
@@ -454,8 +551,14 @@ namespace MSFS_AutoFPS
                     }
                     if (newOLOD != Model.olod && Math.Abs(newOLOD - Model.olod) >= 1)
                     {
-                        Model.MemoryAccess.SetOLOD(Model.olod = newOLOD);
-                        Model.olod_step = true;
+                        bool olodCooldownOK = Model.LodChangeCooldownSecs == 0 || (TotalTicks - lastOLODChangeTick >= (long)Model.LodChangeCooldownSecs);
+                        if (olodCooldownOK)
+                        {
+                            Model.MemoryAccess.SetOLOD(Model.olod = newOLOD);
+                            Model.olod_step = true;
+                            lastOLODChangeTick = TotalTicks;
+                        }
+                        else Model.olod_step = false;
                     }
                     else Model.olod_step = false;
                 }
@@ -483,11 +586,71 @@ namespace MSFS_AutoFPS
                 else Model.rangeMaxTLOD = Model.activeMinTLOD;
             }
 
+            UpdateSessionScore();
+            LogSessionTick();
+            WriteStreamDeckFile();
             TotalTicks++;
             altAboveGndLast = Model.altAboveGnd;
             groundSpeedLast = Model.groundSpeed;
             NightTimeLast = Model.NightTime;
         }
+
+        public void ActivateScreenshotMode()
+        {
+            screenshotSavedTLOD = Model.tlod;
+            screenshotSavedOLOD = Model.olod;
+            float maxTLOD = Model.activeMaxTLOD;
+            float maxOLOD = Math.Max(Model.activeOLODAtBase, Model.activeOLODAtTop);
+            Model.MemoryAccess.SetTLOD(Model.tlod = maxTLOD);
+            Model.MemoryAccess.SetOLOD(Model.olod = maxOLOD);
+            Model.ScreenshotModeActive = true;
+            screenshotRestoreCountdown = 2;
+            Logger.Log(LogLevel.Information, "LODController:ActivateScreenshotMode",
+                $"Screenshot mode: TLOD={maxTLOD:F0} OLOD={maxOLOD:F0} – will restore in 2s");
+        }
+
+        private void UpdateSessionScore()
+        {
+            if (!Model.AppPaused && !Model.FPSSettleActive && !Model.OnGround && Model.IsSessionRunning)
+            {
+                Model.SessionScoredTicks++;
+                float minOK = Model.TargetFPS * (1.0f - Model.FPSTolerance[Model.activeProfile] / 100.0f);
+                if (GetAverageFPS() >= minOK) Model.SessionGoodTicks++;
+                if (Model.SessionScoredTicks > 0)
+                    Model.SessionScore = (float)Model.SessionGoodTicks / Model.SessionScoredTicks * 100.0f;
+            }
+        }
+
+        private void LogSessionTick()
+        {
+            if (_sessionLogger == null) return;
+            if (++_sessionLogTickCounter < SessionLogInterval) return;
+            _sessionLogTickCounter = 0;
+            _sessionLogger.LogTick(
+                Model.altAboveGnd, GetAverageFPS(), Model.TargetFPS,
+                Model.tlod, Model.olod,
+                Model.VrModeActive ? Model.cloudQ_VR : Model.cloudQ,
+                Model.gpuUsage, Model.vramUsedMB,
+                Model.StreamingModeActive, Model.ScreenshotModeActive);
+        }
+
+        private void WriteStreamDeckFile()
+        {
+            // Write live values for Stream Deck plugin to poll
+            try
+            {
+                System.IO.File.WriteAllText(Model.StreamDeckDataFile,
+                    $"FPS={GetAverageFPS():F0}\nTLOD={Model.tlod:F0}\nOLOD={Model.olod:F0}\nTargetFPS={Model.TargetFPS}\nScore={Model.SessionScore:F0}\nStreaming={Model.StreamingModeActive}\n");
+            }
+            catch { }
+        }
+
+        public void StopSession()
+        {
+            _sessionLogger?.Dispose();
+            _sessionLogger = null;
+        }
+
         public int VerticalAverage()
         {
             return verticalStats.Sum();
@@ -510,6 +673,28 @@ namespace MSFS_AutoFPS
                     gpuzGPULoadSensorIndex = -2;
                 }
                 else Logger.Log(LogLevel.Information, "LODController:gpuzRunning", "GPU-Z GPU Load sensor found");
+
+                // Scan all sensors for VRAM usage
+                for (int i = 0; gpuz.SensorName(i) != String.Empty; i++)
+                {
+                    string sName = gpuz.SensorName(i);
+                    if ((sName == "Memory Used" || sName == "FB Memory Used") && gpuzVramUsedSensorIndex < 0)
+                    {
+                        gpuzVramUsedSensorIndex = i;
+                        Logger.Log(LogLevel.Information, "LODController:gpuzRunning", $"GPU-Z VRAM used sensor '{sName}' at index {i}");
+                    }
+                }
+                // Get total VRAM from data fields
+                for (int i = 0; gpuz.DataKey(i) != String.Empty; i++)
+                {
+                    if (gpuz.DataKey(i) == "MemSize" && gpuzVramTotalDataIndex < 0)
+                    {
+                        gpuzVramTotalDataIndex = i;
+                        if (float.TryParse(gpuz.DataValue(i), NumberStyles.Any, CultureInfo.InvariantCulture, out float total))
+                            Model.vramTotalMB = total;
+                        Logger.Log(LogLevel.Information, "LODController:gpuzRunning", $"GPU-Z total VRAM: {Model.vramTotalMB:F0} MB");
+                    }
+                }
                 return true;
             }
             else return false;
@@ -597,6 +782,9 @@ namespace MSFS_AutoFPS
                 Model.MinTLODExtraPreTakeoff = false;
                 Model.TLODExtraMtnsActive = false;
                 Model.TLODExtraMtnsAmountResidual = 0;
+                // Night mode: also reduce OLOD (less visible detail at night)
+                Model.activeOLODAtBase = Math.Max(Model.activeOLODAtBase * 0.75f, 10.0f);
+                Model.activeOLODAtTop = Math.Max(Model.activeOLODAtTop * 0.75f, 10.0f);
             }
             else
             {

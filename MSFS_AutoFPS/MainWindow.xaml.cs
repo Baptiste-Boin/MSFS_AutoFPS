@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Policy;
 using System.ServiceProcess;
 using System.Text.RegularExpressions;
@@ -16,6 +17,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
@@ -32,6 +34,12 @@ namespace MSFS_AutoFPS
         protected ServiceModel serviceModel;
         protected DispatcherTimer timer;
         private bool firstRun = true;
+
+        // Global hotkey for Screenshot Mode (F9)
+        private const int HOTKEY_SCREENSHOT_ID = 9001;
+        private const uint VK_F9 = 0x78;
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         public MainWindow(NotifyIconViewModel notifyModel, ServiceModel serviceModel)
         {
@@ -89,6 +97,26 @@ namespace MSFS_AutoFPS
             }
 
         }
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            var helper = new WindowInteropHelper(this);
+            RegisterHotKey(helper.Handle, HOTKEY_SCREENSHOT_ID, 0, VK_F9);
+            HwndSource.FromHwnd(helper.Handle).AddHook(WndProc);
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_HOTKEY = 0x0312;
+            if (msg == WM_HOTKEY && wParam.ToInt32() == HOTKEY_SCREENSHOT_ID)
+            {
+                if (serviceModel.MemoryAccess != null && serviceModel.IsSessionRunning)
+                    serviceModel.ScreenshotModeRequested = true;
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+
         public static string GetFinalRedirect(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
@@ -271,9 +299,14 @@ namespace MSFS_AutoFPS
             chkAutoTargetFPS.ToolTip = "Recommended for VFR flights.\nUnchecks TLOD Min + as they conflict";
             if (serviceModel.AutoTargetFPS || (serviceModel.TLODAutoMethod[serviceModel.activeProfile] == 2 && !serviceModel.MinTLODExtra[serviceModel.activeProfile])) txtTargetFPS.IsEnabled = false;
             else txtTargetFPS.IsEnabled = true;
-            if (serviceModel.OnTop) AutoFPS.Topmost = true; 
+            if (serviceModel.OnTop) AutoFPS.Topmost = true;
             else AutoFPS.Topmost = false;
             chkOnTop.IsChecked = serviceModel.OnTop;
+            chkStreamingMode.IsChecked = serviceModel.StreamingMode;
+            txtStreamingModeTLODPct.Text = Convert.ToString(serviceModel.StreamingModeTLODPct, CultureInfo.CurrentUICulture);
+            chkSessionLog.IsChecked = serviceModel.SessionLogEnabled;
+            txtLodChangeCooldownSecs.Text = Convert.ToString(serviceModel.LodChangeCooldownSecs, CultureInfo.CurrentUICulture);
+            txtVramAlertPct.Text = Convert.ToString(serviceModel.VramAlertPct, CultureInfo.CurrentUICulture);
             if (!serviceModel.UseExpertOptions) serviceModel.activeProfile = (int)ServiceModel.appProfiles.NonExpert;
             else if (serviceModel.FlightTypeIFR) serviceModel.activeProfile = (int)ServiceModel.appProfiles.IFR_Expert;
             else serviceModel.activeProfile = (int)ServiceModel.appProfiles.VFR_Expert;
@@ -445,6 +478,57 @@ namespace MSFS_AutoFPS
                 if (serviceModel.OffsetSearchingActive) lblStatusMessage.Content = "Searching for MSFS settings location in memory";
                 if (!firstRun) lblStatusMessage.Content = "Waiting for flight session to start";
             }
+
+            // VRAM display
+            if (serviceModel.vramUsedMB >= 0)
+            {
+                lblVramUsed.Content = serviceModel.vramTotalMB > 0
+                    ? $"{serviceModel.vramUsedMB:F0}/{serviceModel.vramTotalMB:F0}"
+                    : $"{serviceModel.vramUsedMB:F0} MB";
+                lblVramUsed.Foreground = serviceModel.VramAlertActive
+                    ? new SolidColorBrush(Colors.Red) : new SolidColorBrush(Colors.Black);
+                if (serviceModel.VramAlertActive)
+                    lblStatusMessage.Content += " | ⚠ VRAM";
+            }
+            else
+            {
+                lblVramUsed.Content = "n/a";
+                lblVramUsed.Foreground = new SolidColorBrush(Colors.Black);
+            }
+
+            // Session score
+            if (serviceModel.SessionScore >= 0)
+            {
+                lblSessionScore.Content = $"{serviceModel.SessionScore:F0}%";
+                lblSessionScore.Foreground = serviceModel.SessionScore >= 80
+                    ? new SolidColorBrush(Colors.DarkGreen)
+                    : serviceModel.SessionScore >= 60
+                        ? new SolidColorBrush(Colors.DarkOrange)
+                        : new SolidColorBrush(Colors.Red);
+            }
+            else
+            {
+                lblSessionScore.Content = "n/a";
+                lblSessionScore.Foreground = new SolidColorBrush(Colors.Black);
+            }
+
+            // Streaming status
+            if (serviceModel.StreamingModeActive)
+            {
+                lblStreamingStatus.Content = "LIVE";
+                lblStreamingStatus.Foreground = new SolidColorBrush(Colors.Red);
+            }
+            else if (serviceModel.StreamingMode)
+            {
+                lblStreamingStatus.Content = "Armed";
+                lblStreamingStatus.Foreground = new SolidColorBrush(Colors.DarkOrange);
+            }
+            else
+            {
+                lblStreamingStatus.Content = "Off";
+                lblStreamingStatus.Foreground = new SolidColorBrush(Colors.Black);
+            }
+
             if (serviceModel.ReloadAppWindowSettings) LoadSettings();
         }
 
@@ -556,6 +640,20 @@ namespace MSFS_AutoFPS
         {
             serviceModel.SetSetting("OnTop", chkOnTop.IsChecked.ToString().ToLower());
             Logger.Log(LogLevel.Information, "MainWindow:chkOnTop_Click", chkOnTop.IsChecked.ToString().ToLower());
+            LoadSettings();
+        }
+
+        private void chkStreamingMode_Click(object sender, RoutedEventArgs e)
+        {
+            serviceModel.SetSetting("StreamingMode", chkStreamingMode.IsChecked.ToString().ToLower());
+            Logger.Log(LogLevel.Information, "MainWindow:chkStreamingMode_Click", chkStreamingMode.IsChecked.ToString().ToLower());
+            LoadSettings();
+        }
+
+        private void chkSessionLog_Click(object sender, RoutedEventArgs e)
+        {
+            serviceModel.SetSetting("SessionLogEnabled", chkSessionLog.IsChecked.ToString().ToLower());
+            Logger.Log(LogLevel.Information, "MainWindow:chkSessionLog_Click", chkSessionLog.IsChecked.ToString().ToLower());
             LoadSettings();
         }
         private void chkFlightType_Click(object sender, RoutedEventArgs e)
@@ -765,6 +863,17 @@ namespace MSFS_AutoFPS
                     key = "AvgDescentRate";
                     resetTLOD = true;
                     break;
+                case "txtStreamingModeTLODPct":
+                    key = "StreamingModeTLODPct";
+                    break;
+                case "txtLodChangeCooldownSecs":
+                    key = "LodChangeCooldownSecs";
+                    intValue = true;
+                    zeroAllowed = true;
+                    break;
+                case "txtVramAlertPct":
+                    key = "VramAlertPct";
+                    break;
                 default:
                     key = "";
                     break;
@@ -827,6 +936,12 @@ namespace MSFS_AutoFPS
                     case "CloudRecoverGPUPct":
                         if (fValue < 5 || fValue > 90 || fValue > serviceModel.CloudDecreaseGPUPct - 10) fValue = serviceModel.CloudRecoverGPUPct;
                         break;
+                    case "StreamingModeTLODPct":
+                        if (fValue < 0 || fValue > 200) fValue = serviceModel.StreamingModeTLODPct;
+                        break;
+                    case "VramAlertPct":
+                        if (fValue < 50 || fValue > 100) fValue = serviceModel.VramAlertPct;
+                        break;
                     case "OLODAtBase":
                         if (fValue < 10 || fValue > 1000) fValue = serviceModel.OLODAtBase[serviceModel.activeProfile];
                         break;
@@ -853,7 +968,7 @@ namespace MSFS_AutoFPS
                     default:
                         break;
                 }
-                if (serviceModel.activeProfile != (int)ServiceModel.appProfiles.IFR_Expert && key != "CloudDecreaseGPUPct" && key != "CloudRecoverGPUPct") key += "_VFR";
+                if (serviceModel.activeProfile != (int)ServiceModel.appProfiles.IFR_Expert && key != "CloudDecreaseGPUPct" && key != "CloudRecoverGPUPct" && key != "StreamingModeTLODPct" && key != "VramAlertPct") key += "_VFR";
                 serviceModel.SetSetting(key, Convert.ToString(fValue, CultureInfo.InvariantCulture));
                 Logger.Log(LogLevel.Information, "MainWindow:TextBox_SetSetting", key + " changed to " + fValue.ToString("F0"));
             }

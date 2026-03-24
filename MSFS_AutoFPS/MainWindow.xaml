@@ -54,6 +54,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition MinHeight="32" Height="*"/>
                             <RowDefinition MinHeight="32" Height="*"/>
+                            <RowDefinition MinHeight="28" Height="*"/>
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                             <Label MinWidth="60" VerticalContentAlignment="Center">FPS:</Label>
@@ -80,6 +81,19 @@
                             <Label MinWidth="60" VerticalContentAlignment="Center">Clouds:</Label>
                             <Label Name="lblSimCloudQs" MinWidth="64" VerticalContentAlignment="Center">n/a</Label>
                         </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Label MinWidth="60" VerticalContentAlignment="Center" Margin="10,0,0,0" ToolTip="VRAM used / total (requires GPU-Z)">VRAM:</Label>
+                            <Label Name="lblVramUsed" MinWidth="64" VerticalContentAlignment="Center">n/a</Label>
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Label MinWidth="60" VerticalContentAlignment="Center" ToolTip="Session smoothness: % of in-flight ticks at or above target FPS">Score:</Label>
+                            <Label Name="lblSessionScore" MinWidth="64" VerticalContentAlignment="Center">n/a</Label>
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Label MinWidth="60" VerticalContentAlignment="Center" ToolTip="OBS streaming detected">Stream:</Label>
+                            <Label Name="lblStreamingStatus" MinWidth="48" VerticalContentAlignment="Center">Off</Label>
+                        </StackPanel>
                     </Grid>
                 </GroupBox>
             </StackPanel>
@@ -92,6 +106,7 @@
                             <ColumnDefinition Width="369*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition MinHeight="32" Height="*"/>
                             <RowDefinition MinHeight="32" Height="*"/>
                             <RowDefinition MinHeight="32" Height="*"/>
                             <RowDefinition MinHeight="32" Height="*"/>
@@ -114,6 +129,13 @@
                             <TextBlock x:Name="lblappUrl" VerticalAlignment="Center"> <Hyperlink NavigateUri="https://github.com/ResetXPDR/MSFS_AutoLOD/releases/latest" RequestNavigate="Hyperlink_RequestNavigate">
                                 here</Hyperlink>
                             </TextBlock>
+                        </StackPanel>
+                        <StackPanel Grid.Row="3" Grid.Column="0" Orientation="Horizontal" Margin="0,4,0,4">
+                            <CheckBox Name="chkStreamingMode" VerticalContentAlignment="Center" Width="116" Height="24" Click="chkStreamingMode_Click" Content="Streaming TLOD+" ToolTip="Boost TLOD when OBS is detected running" Background="#7FFFFFFF"/>
+                            <TextBox Name="txtStreamingModeTLODPct" ToolTip="TLOD boost % when streaming (default 25)" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Height="24" MaxHeight="24" MinHeight="24" Width="35" LostFocus="TextBox_LostFocus" KeyUp="TextBox_KeyUp" Background="#7FFFFFFF"/>
+                            <Label Content="%" MinWidth="18" VerticalContentAlignment="Center"/>
+                            <CheckBox Name="chkSessionLog" VerticalContentAlignment="Center" Width="90" Height="24" Click="chkSessionLog_Click" Content="Session Log" ToolTip="Write per-tick CSV log to %APPDATA%\MSFS_AutoFPS\Sessions\" Margin="6,0,0,0" Background="#7FFFFFFF"/>
+                            <Label Content="📷F9" MinWidth="42" VerticalContentAlignment="Center" ToolTip="Press F9 in-flight to boost LODs to max for 2 seconds (screenshot mode)" FontSize="11"/>
                         </StackPanel>
                     </Grid>
 
@@ -211,6 +233,14 @@
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                 <CheckBox x:Name="chkCustomAutoOLOD" ToolTip ="Adjusts OLOD based on an altitude band" VerticalContentAlignment="Center" Click="chkCustomAutoOLOD_Click" Width="140" Content="Auto OLOD" Padding="4,0,0,0" Checked="chkCustomAutoOLOD_Checked" Background="#7FFFFFFF"/>
                                 <CheckBox x:Name="chkPauseMSFSFocusLost" ToolTip ="Use if FG Active/Inactive transitions cause TLOD hunting"  VerticalContentAlignment="Center" Click="chkPauseMSFSFocusLost_Click" Width="185" Content="Pause when MSFS loses focus" Checked="chkPauseMSFSFocusLost_Checked" Padding="4,0,0,0" Margin="15,0,0,0" Background="#7FFFFFFF"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Label Content="LOD Cooldown" MinWidth="108" ToolTip="Minimum seconds between LOD changes (0 = no cooldown). Reduces stutter caused by rapid adjustments."/>
+                                <TextBox Name="txtLodChangeCooldownSecs" ToolTip="Minimum seconds between any LOD adjustment (0 = disabled)" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Height="24" MaxHeight="24" MinHeight="24" Width="35" LostFocus="TextBox_LostFocus" KeyUp="TextBox_KeyUp" Margin="0,0,0,0" Background="#7FFFFFFF"/>
+                                <Label Content="s" MinWidth="18" VerticalContentAlignment="Center"/>
+                                <Label Content="VRAM alert at" MinWidth="88" ToolTip="Show VRAM warning when usage exceeds this % (requires GPU-Z)" Margin="10,0,0,0"/>
+                                <TextBox Name="txtVramAlertPct" ToolTip="VRAM usage % threshold for alert (requires GPU-Z)" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Height="24" MaxHeight="24" MinHeight="24" Width="35" LostFocus="TextBox_LostFocus" KeyUp="TextBox_KeyUp" Margin="0,0,0,0" Background="#7FFFFFFF"/>
+                                <Label Content="%" MinWidth="18" VerticalContentAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Name="stkpnlCustomAutoOLOD" Orientation="Vertical" Grid.Column="0" Grid.Row="2" Grid.ColumnSpan="1" Margin="0,0,0,0" Grid.RowSpan="2">
                                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">

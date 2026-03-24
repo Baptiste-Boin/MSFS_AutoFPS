@@ -166,6 +166,37 @@ namespace MSFS_AutoFPS
 
         public float gpuUsage { get; set; } = -1;
 
+        // Streaming Mode - boost LODs when OBS is detected running
+        public bool StreamingMode { get; set; } = false;
+        public bool StreamingModeActive { get; set; } = false;
+        public float StreamingModeTLODPct { get; set; } = 25.0f;
+
+        // Screenshot Mode - temporarily max all LODs on hotkey press
+        public bool ScreenshotModeActive { get; set; } = false;
+        public bool ScreenshotModeRequested { get; set; } = false;
+
+        // LOD Change Cooldown - minimum seconds between adjustments (anti-stutter)
+        public int LodChangeCooldownSecs { get; set; } = 0;
+
+        // Session Logging - write per-tick data to CSV for post-flight analysis
+        public bool SessionLogEnabled { get; set; } = false;
+
+        // Session Score - smoothness % based on FPS vs target during flight
+        public float SessionScore { get; set; } = -1;
+        public int SessionScoredTicks { get; set; } = 0;
+        public int SessionGoodTicks { get; set; } = 0;
+
+        // VRAM Monitoring - alert when VRAM usage approaches limit
+        public float VramAlertPct { get; set; } = 90.0f;
+        public bool VramAlertActive { get; set; } = false;
+        public float vramUsedMB { get; set; } = -1;
+        public float vramTotalMB { get; set; } = -1;
+
+        // Stream Deck live values (polled by Stream Deck plugin via named pipe / file)
+        public string StreamDeckDataFile { get; } =
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "MSFS_AutoFPS", "streamdeck_live.txt");
+
         public const bool TestVersion = false;
         public const string TestVariant = "-test1";
         public bool isMSFS2024 = false;
@@ -349,6 +380,12 @@ namespace MSFS_AutoFPS
             AltOLODTop[(int)appProfiles.VFR_Expert] = Convert.ToSingle(ConfigurationFile.GetSetting("AltOLODTop_VFR", AltOLODTop[(int)appProfiles.IFR_Expert].ToString()));
             CloudDecreaseGPUPct = Convert.ToSingle(ConfigurationFile.GetSetting("CloudDecreaseGPUPct", "98"));
             CloudRecoverGPUPct = Convert.ToSingle(ConfigurationFile.GetSetting("CloudRecoverGPUPct", "80"));
+
+            StreamingMode = Convert.ToBoolean(ConfigurationFile.GetSetting("StreamingMode", "false"));
+            StreamingModeTLODPct = Convert.ToSingle(ConfigurationFile.GetSetting("StreamingModeTLODPct", "25"), CultureInfo.InvariantCulture);
+            LodChangeCooldownSecs = Convert.ToInt32(ConfigurationFile.GetSetting("LodChangeCooldownSecs", "0"));
+            SessionLogEnabled = Convert.ToBoolean(ConfigurationFile.GetSetting("SessionLogEnabled", "false"));
+            VramAlertPct = Convert.ToSingle(ConfigurationFile.GetSetting("VramAlertPct", "90"), CultureInfo.InvariantCulture);
 
             if (ConfigVersion < BuildConfigVersion)
             {
